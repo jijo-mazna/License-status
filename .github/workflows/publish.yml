@@ -1,0 +1,37 @@
+name: Подписване и публикуване на лицензни статуси
+
+on:
+  push:
+    paths:
+      - statuses.json
+  schedule:
+    # Всеки час (на 7-та минута, не кръгъл час) - подновява подписите, за да не "остареят" (виж
+    # 6-часовата проверка за давност в license.php).
+    - cron: '7 * * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  sign-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Подписване
+        env:
+          LICENSE_PRIVATE_KEY_PEM: ${{ secrets.LICENSE_PRIVATE_KEY_PEM }}
+        run: node sign.js
+
+      - name: Качване (commit + push), само ако има промяна
+        run: |
+          git config user.name "license-signer"
+          git config user.email "actions@users.noreply.github.com"
+          git add status/
+          if git diff --cached --quiet; then
+            echo "Няма промяна в status/ - нищо за качване."
+          else
+            git commit -m "Подписани статуси ($(date -u +%FT%TZ))"
+            git push
+          fi
