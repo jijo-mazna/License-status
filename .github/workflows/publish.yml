@@ -19,19 +19,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Подписване
+      # 22.12.2026: "Подписване" и "Качване" бяха два отделни стъпки - ако двама commit-а в
+      # statuses.json се случат близо един до друг (напр. "Махни" веднага след "Впиши" в
+      # licenzi.html), вторият workflow run подписваше спрямо своя checkout, но докато той
+      # работеше, main вече беше преместен от първия run - git push гърмеше с "[rejected]
+      # (fetch first)" (видяно живо, run #59). Затова сега подписването И качването са в ЕДНА
+      # стъпка, с до 5 опита: при отхвърлен push, взимаме най-новия main и ПРЕ-подписваме
+      # наново спрямо него (не просто rebase-ваме стария commit - статусите трябва да отразяват
+      # актуалния statuses.json, не този от началото на run-а).
+      - name: Подписване и качване (с повторен опит при конкурентен push)
         env:
           LICENSE_PRIVATE_KEY_PEM: ${{ secrets.LICENSE_PRIVATE_KEY_PEM }}
-        run: node sign.js
-
-      - name: Качване (commit + push), само ако има промяна
         run: |
           git config user.name "license-signer"
           git config user.email "actions@users.noreply.github.com"
-          git add status/
-          if git diff --cached --quiet; then
-            echo "Няма промяна в status/ - нищо за качване."
-          else
+          for i in 1 2 3 4 5; do
+            node sign.js
+            git add status/
+            if git diff --cached --quiet; then
+              echo "Няма промяна в status/ - нищо за качване."
+              exit 0
+            fi
             git commit -m "Подписани статуси ($(date -u +%FT%TZ))"
-            git push
-          fi
+            if git push; then
+              exit 0
+            fi
+            echo "Push отхвърлен (вероятно конкурентен commit) - опит $i от 5, презареждам main и пробвам пак..."
+            git reset --hard HEAD~1
+            git fetch origin main
+            git reset --hard origin/main
+            sleep $((RANDOM % 5 + 1))
+          done
+          echo "Push не успя след 5 опита - виж дали няма повтарящ се конфликт." >&2
+          exit 1
